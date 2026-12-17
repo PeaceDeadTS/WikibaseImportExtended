@@ -3,6 +3,7 @@
 namespace Wikibase\Import;
 
 use MediaWiki\Http\HttpRequestFactory;
+use MediaWiki\Message\Message;
 use RuntimeException;
 
 /**
@@ -42,6 +43,7 @@ class SourceHttp {
 		$request = $this->http->create( $url, [
 			'method' => 'GET',
 			'timeout' => 120,
+			'connectTimeout' => 10,
 			'userAgent' => $this->userAgent,
 		], __METHOD__ );
 		$request->setHeader( 'Accept', 'application/json' );
@@ -50,7 +52,7 @@ class SourceHttp {
 		$body = (string)$request->getContent();
 		if ( !$status->isOK() ) {
 			throw new RuntimeException(
-				'HTTP ' . $request->getStatus() . ' for ' . $url . ': ' . substr( $body, 0, 500 )
+				'HTTP ' . $request->getStatus() . ' for ' . $url . ': ' . $this->describeFailure( $status, $body )
 			);
 		}
 
@@ -65,6 +67,31 @@ class SourceHttp {
 		}
 
 		return $data;
+	}
+
+	/**
+	 * Transport failures (DNS, TLS, timeout) have an empty body and HTTP status 0.
+	 * The underlying curl/stream error lives in the status messages, so keep them.
+	 *
+	 * @param \MediaWiki\Status\Status $status
+	 * @param string $body
+	 * @return string
+	 */
+	private function describeFailure( $status, $body ) {
+		$messages = [];
+		foreach ( $status->getMessages( 'error' ) as $spec ) {
+			try {
+				$messages[] = Message::newFromSpecifier( $spec )->inLanguage( 'en' )->plain();
+			} catch ( \Throwable $ex ) {
+				$messages[] = $spec->getKey();
+			}
+		}
+		$body = trim( substr( $body, 0, 500 ) );
+		if ( $body !== '' ) {
+			$messages[] = $body;
+		}
+
+		return $messages !== [] ? implode( '; ', $messages ) : 'request failed';
 	}
 
 }
